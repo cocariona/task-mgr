@@ -834,7 +834,7 @@ const PrSel = ({ value, onChange, projects, highlight }) => (
   </select>
 );
 /* ★할 일 별 = 「오늘 할 일 중 지금 먼저 할 것」(2026-10-07 · 소유자 「매일 할 일이라도 그중에서 지금 당장 집중할 것을 표시하고 싶다」).
-   켜도 줄은 움직이지 않는다(올리려면 ⠿). 날짜가 바뀌어도 저절로 꺼지지 않는다 — 직접 끈다(소유자 결정 2026-10-07).
+   켜면 그 줄이 상태 무리 맨 위로 올라간다(2026-11-26 · focusGroups ★주석 — 10-07 에는 「안 움직인다」였다). 날짜가 바뀌어도 저절로 꺼지지 않는다 — 직접 끈다(소유자 결정 2026-10-07).
    영역/과제 카드의 별(집중)과는 다른 것이다: 그쪽은 카드 제목줄에 표시만 하고 카드 안에서 바꾼다. */
 const StarBtn = ({ on, onClick }) => (
   <button className="hit-star" style={S.star(on)} onClick={e => { e.stopPropagation(); onClick(); }} title={on ? "「지금 먼저」 해제" : "지금 먼저 할 것으로 표시"}>
@@ -1487,6 +1487,17 @@ const TodayView = ({ tasks, projects, recurrings, history, onDone, onDel, onFocu
       let i = at + 1; /* 이미 이 상위에 붙은 하위가 있으면 그 뒤로 */
       while (i < g.length && g[i].type === "sub" && g[i].parent.id === parent.id) i++;
       g.splice(i, 0, { type: "sub", data: sub, parent, underParent: true });
+    });
+    /* ★별 친 줄은 무리 맨 위로(2026-11-26 · 소유자 「오늘 할 일에 별표친 것들은 자동으로 위로」 — 10-07 「켜도 줄은 안 움직인다」를 뒤집음).
+       상위와 그 아래 붙은 하위는 한 덩어리로 옮긴다 — 떼면 하위가 엉뚱한 상위 밑에 선 것처럼 보인다.
+       덩어리 안 하위 하나라도 별이면 덩어리째 올리고, 덩어리 안에서도 별 친 하위가 먼저 선다.
+       별끼리 · 별 없는 것끼리의 순서는 그대로(안정 정렬)라 ⠿ 로 정한 순서가 각 칸 안에서 살아 있다. */
+    SK.forEach(k => {
+      const blocks = [];
+      groups[k].forEach(x => { if (x.type === "sub" && x.underParent && blocks.length) blocks[blocks.length - 1].push(x); else blocks.push([x]); });
+      const starredFirst = (arr) => arr.filter(x => x.data.focus).concat(arr.filter(x => !x.data.focus));
+      const out = blocks.map(b => [b[0], ...starredFirst(b.slice(1))]);
+      groups[k] = starredFirst(out.map(b => ({ data: { focus: b.some(x => x.data.focus) }, b }))).flatMap(o => o.b);
     });
     return SK.map(k => ({ k, label: STATUSES[k].label, items: groups[k] })).filter(g => g.items.length > 0);
   }, [focusedTasks, focusedSubs, tasks]);
