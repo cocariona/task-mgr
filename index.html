@@ -2141,10 +2141,60 @@ const areaRecaps = (projectId, recurrings, history) => {
   items.sort((a, b) => b.date.localeCompare(a.date) || newerFirst(a, b));
   return { items };
 };
+/* ═══ 할 일 검색(2026-12-08 · 소유자 할 일 「내 할일 검색하는거 만들기」) ═══
+   헤더 🔎 로 열고 Esc · ✕ 로 닫는다. 검색어가 있으면 탭 내용 자리에 결과가 선다(탭은 그대로 유지).
+   - 띄어쓰기로 나눈 낱말이 **모두** 들어 있어야 맞는다(대소문자 무시). 대상 = 제목 · 메모(notes) · 회고(recap) · 과제 이름.
+   - 열린 할 일: 하위만 맞아도 그 상위 카드를 세운다. 줄은 TaskRow 그대로라 완료 · 수정 · 별이 같은 동작이다.
+   - 완료한 것: 히스토리 done(취소 · 회고만 제외)에서 최근 날짜부터 50건. 읽기 전용 — 되돌리기 · 회고 수정은 히스토리 탭에서. */
+const searchHit = (terms, ...fields) => { const hay = fields.filter(Boolean).join(" ").toLowerCase(); return terms.every(w => hay.includes(w)); };
+const SearchView = ({ q, tasks, projects, history, onDone, onDel, onDelSub, onFocus, onEdit, onUpdate }) => {
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const pname = (id) => projects.find(p => p.id === id)?.name || "";
+  const open = useMemo(() => tasks.filter(t => t.status !== "done" && (
+    searchHit(terms, t.text, t.notes, pname(t.project)) ||
+    (t.subtasks || []).some(s => s.status !== "done" && searchHit(terms, s.text, s.notes, t.text, pname(t.project)))
+  )), [q, tasks, projects]);
+  const done = useMemo(() => {
+    const out = [];
+    [...history].sort((a, b) => b.date.localeCompare(a.date)).forEach(day => (day.items || []).forEach(it => {
+      if (out.length >= 50 || it.type !== "done" || it.cancelled || it.memoOnly) return;
+      const o = it.orig || {};
+      if (searchHit(terms, it.text, o.notes, o.recap, it.projectName, it.parentText)) out.push({ date: day.date, it });
+    }));
+    return out;
+  }, [q, history]);
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div style={S.sec}>
+        <div style={{ fontSize: 12, fontWeight: 500, color: "#3B82F6", marginBottom: 6 }}>🔵 열린 할 일 ({open.length})</div>
+        {open.length === 0 && <div style={{ fontSize: 12, color: "#9ca3af", padding: "4px 0" }}>맞는 할 일이 없습니다.</div>}
+        {open.map(t => <TaskRow key={t.id} onDelSub={onDelSub} task={t} projects={projects} showProj onDone={onDone} onDel={onDel} onFocus={onFocus} onEdit={onEdit} onUpdate={onUpdate} />)}
+      </div>
+      <div style={S.sec}>
+        <div style={{ fontSize: 12, fontWeight: 500, color: "#10B981", marginBottom: 6 }}>✅ 완료한 것 ({done.length}{done.length >= 50 ? "+ · 최근 50건" : ""})</div>
+        {done.length === 0 && <div style={{ fontSize: 12, color: "#9ca3af", padding: "4px 0" }}>맞는 완료 기록이 없습니다.</div>}
+        {done.map(({ date, it }, i) => {
+          const o = it.orig || {};
+          const extra = [o.notes, o.recap].filter(Boolean).join(" · ");
+          return (
+            <div key={date + "#" + i} style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, padding: "4px 4px", fontSize: 13 }}>
+              <span style={{ color: "#9ca3af", fontSize: 11, flexShrink: 0 }}>{fd(date)}</span>
+              <span style={{ color: "#9ca3af", fontSize: 11, flexShrink: 0 }}>#{it.projectName}</span>
+              {it.isSub && <span style={{ fontSize: 10, color: "#9ca3af", flexShrink: 0 }} title={it.parentText ? "↳ " + it.parentText : "하위 할일"}>↳</span>}
+              <span style={{ flex: "1 1 120px", minWidth: 0 }}><Clamp text={it.text || ""} lines={2} />{extra && <div style={{ fontSize: 11, color: "#6b7280" }}><Clamp text={extra} lines={2} /></div>}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 function App({ onSwitchWs }) {
   const isWork = WS.key === "work";
   const saved = useMemo(() => loadSaved(), []);
   const [tab, setTab] = useState("today");
+  const [srch, setSrch] = useState(null); /* null = 검색 닫힘 · 문자열 = 열림(SearchView ★주석) */
   const [tasks, setTasks] = useState(saved?.tasks || []);
   const [projects, setProjects] = useState(projList(saved?.projects) || (isWork ? INIT_PROJECTS : PERSONAL_PROJECTS));
   /* (2026-06-26) issues·projectInfo state 제거 (폐기) */
@@ -3056,6 +3106,7 @@ function App({ onSwitchWs }) {
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span id="sync-status" style={{ fontSize: 10, color: "#9ca3af" }}>☁️</span>
           <span style={{ fontSize: 10, color: "#10B981" }}>● 자동 저장</span>
+          <button style={{ ...S.gh, ...(srch !== null ? { background: "#EFF6FF", borderColor: "#93C5FD" } : {}) }} onClick={() => setSrch(srch === null ? "" : null)} title="할 일 검색 (열린 할 일 · 완료한 것)">🔎</button>
           <button style={S.gh} onClick={exportData}>📤 백업</button>
           {FB_CONFIGURED && fbUser() && <button style={S.gh} title={fbUser().email || "로그아웃"} onClick={() => { if (window.confirm("로그아웃할까요? 이 기기에서 다시 로그인해야 합니다.")) fbAuth()?.signOut(); }}>🔒</button>}
         </div>
@@ -3063,7 +3114,15 @@ function App({ onSwitchWs }) {
       <div className="tab-bar" style={{ ...S.tabs, marginTop: 12 }}>
         {TABS_BY_WS[WS.key].map(t => <button key={t.id} style={S.tab(tab === t.id)} onClick={() => setTab(t.id)}>{t.icon} {t.label}</button>)}
       </div>
-      <div ref={tabTopRef} style={{ marginTop: 8 }}>
+      {srch !== null && (
+        <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8 }}>
+          <input autoFocus value={srch} onChange={e => setSrch(e.target.value)} onKeyDown={e => { if (e.key === "Escape") setSrch(null); }}
+            placeholder="할 일 검색 — 제목 · 메모 · 회고 · 과제 이름 (띄어 쓰면 모두 포함)" style={{ ...S.inp, flex: 1 }} />
+          <button style={S.gh} onClick={() => setSrch(null)} title="검색 닫기 (Esc)">✕</button>
+        </div>
+      )}
+      {srch !== null && srch.trim() && <SearchView q={srch.trim()} tasks={tasks} projects={projects} history={history} onDone={doneTask} onDel={delTask} onDelSub={delSub} onFocus={toggleFocus} onEdit={handleEdit} onUpdate={updateTask} />}
+      <div ref={tabTopRef} style={{ marginTop: 8, display: srch !== null && srch.trim() ? "none" : undefined }}>
         {/* B: 개인 루틴=매일 daily 반복 할일(TodayView). 옛 RoutineSection·setRoutineHist·sdToday 데드코드 제거(2026-06-23 ④-b). */}
         {tab === "today" && <><TodayView onDelSub={delSub} tasks={tasks} projects={projects} recurrings={recurrings} history={history} onDone={doneTask} onDel={delTask} onFocus={toggleFocus} onAdd={addTask} onEdit={handleEdit} onUpdate={updateTask} onPlanToday={planToday} onClearToday={clearToday} onReorder={reorderTask} onAddSession={addRoutineSession} onRemoveSession={removeRoutineSession} />{/* 「반복 설정」은 걷었다(2026-10-31) — 반복은 영역·과제 탭 카드에서 만들고 고친다(AreaView ★주석) */}</>}
         {tab === "areas" && <AreaView onDelSub={delSub} tasks={tasks} projects={projects} recurrings={recurrings} history={history} onDone={doneTask} onDel={delTask} onFocus={toggleFocus} onAdd={addTask} onEdit={handleEdit} onUpdate={updateTask} isWork={isWork} setRecurrings={setRecurrings} onUpdateRecurring={updateRecurring} onAddSession={addRoutineSession} onRemoveSession={removeRoutineSession} onAddMemo={addAreaRecap} onEditMemo={editHistMemo} onDeleteMemo={deleteHistMemo} onSetFocus={setFocusArea} />}
