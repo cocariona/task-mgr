@@ -1071,6 +1071,7 @@ const TaskRow = ({ task, onDone, onDel, onFocus, showProj, projects, onEdit, onU
             {/* 오늘 탭(오늘 할 일·전체 현황)에서는 같은 말을 두 번 하지 않는다 — 상태는 묶음 제목이, 오늘·지난 수행날짜는 목록이 말한다. 시간은 남긴다. */}
             {!inToday && <Badge st={task.status} />}
             {task.planDate && (!inToday || task.planDate > TODAY) && <span style={{ fontSize: 10, color: "#6366F1", fontWeight: 600, background: "#EEF2FF", padding: "1px 5px", borderRadius: 6 }}>📆 {fd(task.planDate)}{task.planTime ? " 🕒" + task.planTime : ""}</span>}
+            {task.untilDate && task.untilDate >= TODAY && <span title={"이 날까지 매일 오늘 할 일에 선다(📌 집중 기간 · 할 일 수정 창에서 바꾼다)"} style={{ fontSize: 10, color: "#6366F1", whiteSpace: "nowrap" }}>📌 ~{fd(task.untilDate).slice(5)}</span>}
             {inToday && task.planDate && task.planDate <= TODAY && task.planTime && <span style={{ fontSize: 10, color: "#6366F1", fontWeight: 600, background: "#EEF2FF", padding: "1px 5px", borderRadius: 6 }}>🕒 {task.planTime}</span>}
             {task.scheduledDate && (() => { const dl = deadlineInfo(task.scheduledDate); return dl ? <span style={S.dlBdg(dl)}>{dl.icon} {dl.label}</span> : null; })()}
             {task.scheduledDate && <span style={{ fontSize: 10, color: "#6B7280" }}>마감 {fd(task.scheduledDate)}</span>}
@@ -1232,6 +1233,12 @@ const EditModal = ({ task, projects, onSave, onClose, isSubtask, isWork }) => {
               </div>
               <span style={{ fontSize: 11, color: "#6366F1" }}>🕒</span><input type="time" style={{ ...S.fld, width: 120, flex: "none" }} value={f.planTime || ""} onChange={e => u("planTime", e.target.value)} title="시간(선택)" />
             </div>
+            {/* 📌 집중 기간(2026-12-08 · 소유자 할 일 「특정기간 동안 집중할 거는 계속 할일에 올라올 수 있도록 표시 필요」).
+                이 날까지는 하루가 지나도 날짜를 비우지 않고 오늘로 옮긴다(하루 지난 날짜 정리 ★주석). 지나면 평소처럼 비우고 이 값도 지운다. 하위 할일에는 두지 않는다. */}
+            {!isSubtask && <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
+              <span style={{ fontSize: 11, color: "#6366F1" }}>📌 이 날까지 매일 오늘에</span>
+              <input type="date" min={TODAY} max={DATE_MAX} style={{ ...S.fld, width: 160, flex: "none" }} value={f.untilDate || ""} onChange={e => u("untilDate", e.target.value)} title="비우면 집중 기간 없음" />
+            </div>}
           </div>
           {/* 마감일 칸은 걷었다(2026-10-31 · 개인·업무 모두 · 걷을 때 값이 든 할 일 0건) — 날짜는 「언제할지」 하나 */}
           {/* (2026-06-26) 채널 마커(🧠🎯✍️) 폐지 → 지식·교훈·글감 버킷(프로젝트)으로 대체. 예측 폐지. */}
@@ -1845,7 +1852,7 @@ const HTYPE = {
   edited: { icon: "✏️", color: "#8B5CF6", label: "수정" },
   deleted: { icon: "🗑", color: "#EF4444", label: "삭제" },
 };
-const HistoryView = ({ history, onRestore, onUncancel, onEditMemo, onDeleteMemo }) => {
+const HistoryView = ({ history, onRestore, onUncancel, onEditMemo, onDeleteMemo, canReplan, onReplan }) => {
   const sorted = useMemo(() => [...history].sort((a, b) => b.date.localeCompare(a.date)), [history]);
   const [filter, setFilter] = useState("all");
   return (
@@ -1876,14 +1883,14 @@ const HistoryView = ({ history, onRestore, onUncancel, onEditMemo, onDeleteMemo 
               {stsCnt > 0 && <span>🔄 {stsCnt}건 변경</span>}
               {editCnt > 0 && <span>✏️ {editCnt}건 수정</span>}
             </div>
-            {rows.map(({ item, idx }) => <HistRow key={(item.orig && item.orig.id) || (day.date + "#" + idx)} item={item} date={day.date} idx={idx} onRestore={onRestore} onUncancel={onUncancel} onEditMemo={onEditMemo} onDeleteMemo={onDeleteMemo} />)}
+            {rows.map(({ item, idx }) => <HistRow key={(item.orig && item.orig.id) || (day.date + "#" + idx)} item={item} date={day.date} idx={idx} onRestore={onRestore} onUncancel={onUncancel} onEditMemo={onEditMemo} onDeleteMemo={onDeleteMemo} canReplan={canReplan} onReplan={onReplan} />)}
           </div>
         );
       })}
     </div>
   );
 };
-const HistRow = ({ item, date, idx, onRestore, onUncancel, onEditMemo, onDeleteMemo }) => {
+const HistRow = ({ item, date, idx, onRestore, onUncancel, onEditMemo, onDeleteMemo, canReplan, onReplan }) => {
   const [h, setH] = useState(false);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false); const [et, setEt] = useState(""); /* 루틴 메모 인라인 수정(2026-07-25) */
@@ -1920,6 +1927,7 @@ const HistRow = ({ item, date, idx, onRestore, onUncancel, onEditMemo, onDeleteM
         {item.detail && <span style={{ fontSize: 10, color: "#8B5CF6" }}>{item.detail}</span>}
         {item.subCount > 0 && <span style={{ fontSize: 10, color: "#9ca3af" }}>+{item.subCount} sub</span>}
         {item.time && <span style={{ fontSize: 10, color: "#c0c0c0", flexShrink: 0 }}>{item.time}</span>}
+        {onReplan && canReplan && canReplan(item) && <button style={{ ...S.gh, fontSize: 10, padding: "2px 6px", color: "#6366F1", borderColor: "#C7D2FE" }} onClick={() => onReplan(item)} title="이 할 일의 수행날짜를 오늘로 — 오늘 할 일에 다시 선다">📅 오늘로</button>}
         {item.cancelled && <button style={{ ...S.gh, fontSize: 10, padding: "2px 6px", color: "#059669", borderColor: "#A7F3D0" }} onClick={() => onUncancel(date, idx)} title="취소 복원 — 다시 이번 주 카운트에 포함">↺ 복원</button>}
         {h && ((item.type === "done" && !item.cancelled && !item.memoOnly && !item.routineKey && !item.isSub) || (item.type === "deleted" && item.orig && !item.orig.recurringId)) && <button style={{ ...S.gh, fontSize: 10, padding: "2px 6px" }} onClick={() => onRestore(date, idx)}>↩ 되돌리기</button>}
         {h && canEditMemo && !item.cancelled && onEditMemo && <button style={{ ...S.gh, fontSize: 10, padding: "2px 6px", ...(hasRecap ? {} : { color: "#4338CA", borderColor: "#C7D2FE" }) }} onClick={() => { setEt(orig.recap || ""); setEditing(true); setOpen(true); }} title={hasRecap ? "회고 수정 (영역 카드에 반영됩니다)" : "회고 추가: 하고 나서 알게 된 것을 끝난 뒤에도 남길 수 있습니다"}>{hasRecap ? "🪞" : "🪞＋"}</button>}
@@ -2326,16 +2334,21 @@ function App({ onSwitchWs }) {
        지난 날짜의 미완료는 오늘로 밀리지 않고 그 카드로 돌아가며, 오늘 할 일에는 그날 고른 것만 선다. 비운 것은 히스토리에 한 줄씩 남는다(「📆 하루 지나 날짜 비움」). */
     const reset = true;
     const nd = "";
+    /* 📌 집중 기간(2026-12-08 · EditModal 📌 ★주석): untilDate 가 오늘 이후인 할 일은 비우지 않고 오늘로 옮긴다(히스토리 · 알림 없음).
+       기간이 지난 것은 평소처럼 비우고 untilDate 도 지운다. */
+    const keepP = (t) => !!t.untilDate && t.untilDate >= TODAY;
+    const cleared = stale.filter(t => !keepP(t));
     setTasks(p => p.map(t => {
-      let nt = isStaleP(t) ? { ...t, planDate: nd } : t;
+      let nt = isStaleP(t) ? (keepP(t) ? { ...t, planDate: TODAY } : { ...t, planDate: nd, ...(t.untilDate ? { untilDate: "" } : {}) }) : t;
       if (!t.recurringId && (nt.subtasks || []).some(isStaleS)) nt = { ...nt, subtasks: nt.subtasks.map(s => isStaleS(s) ? { ...s, planDate: nd } : s) };
       return nt;
     }));
-    if (reset) {
+    if (reset && (cleared.length || staleS.length)) {
       const pn = (pid) => (projects.find(x => x.id === pid) || {}).name || "";
-      stale.forEach(t => addHistItem({ type: "edited", text: t.text, projectName: pn(t.project), detail: "📆 하루 지나 날짜 비움(" + t.planDate + ")", time: nowTime() }));
-      staleS.forEach(({ parent, s }) => addHistItem({ type: "edited", text: s.text, projectName: pn(parent.project), detail: "📆 하루 지나 날짜 비움(" + s.planDate + " · 하위)", time: nowTime() }));
-      showT("지난 할 일 " + (stale.length + staleS.length) + "건 — 날짜를 비웠습니다(영역 카드에 있습니다)", null);
+      /* taskId · subId(2026-12-08): 히스토리 「📅 오늘로」(replanFromHist)가 이 줄의 할 일을 찾는 열쇠 */
+      cleared.forEach(t => addHistItem({ type: "edited", text: t.text, projectName: pn(t.project), taskId: t.id, detail: "📆 하루 지나 날짜 비움(" + t.planDate + ")", time: nowTime() }));
+      staleS.forEach(({ parent, s }) => addHistItem({ type: "edited", text: s.text, projectName: pn(parent.project), taskId: parent.id, subId: s.id, detail: "📆 하루 지나 날짜 비움(" + s.planDate + " · 하위)", time: nowTime() }));
+      showT("지난 할 일 " + (cleared.length + staleS.length) + "건 — 날짜를 비웠습니다(히스토리에서 📅 오늘로 되살릴 수 있습니다)", null);
     }
   }, [cloudLoaded, tasks]); /* eslint-disable-line */
 
@@ -2916,6 +2929,8 @@ function App({ onSwitchWs }) {
       const par = tasks.find(t => t.id === editTarget.parentId);
       if (par) syncSubDoneHist(par, { ...par, subtasks: (par.subtasks || []).map(s => s.id === updated.id ? updated : s) });
     } else {
+      /* 📌 집중 기간을 정했는데 날짜가 비었거나 지났으면 오늘부터 세운다(EditModal 📌 ★주석) */
+      if (updated.untilDate && updated.untilDate >= TODAY && (!updated.planDate || updated.planDate < TODAY)) updated = { ...updated, planDate: TODAY };
       const prev = tasks.find(t => t.id === updated.id);
       /* ★편집모달 덮어쓰기 방지(2026-07-04): 모달이 열려있는 동안 비동기로 찍힌 calEventId/calUpdated를
          스냅샷이 덮지 않게 현재값 우선 보존(서브도 id별로). 편집 필드는 updated 적용. */
@@ -2929,6 +2944,7 @@ function App({ onSwitchWs }) {
       if (prev.project !== updated.project) { const pp = projects.find(p => p.id === prev.project); changes.push(`과제: ${pp?.name || prev.project}→${proj?.name || updated.project}`); }
       if (prev.planDate !== updated.planDate) changes.push(`계획일: ${prev.planDate || "없음"}→${updated.planDate || "없음"}`);
       if (prev.scheduledDate !== updated.scheduledDate) changes.push(`마감일: ${prev.scheduledDate || "없음"}→${updated.scheduledDate || "없음"}`);
+      if ((prev.untilDate || "") !== (updated.untilDate || "")) changes.push(updated.untilDate ? `📌 집중 기간: ~${updated.untilDate}` : "📌 집중 기간 해제");
       if (prev.focus !== updated.focus) changes.push(updated.focus ? "⭐ 지금 먼저" : "⭐ 지금 먼저 해제");
       if (!!prev.respPlan !== !!updated.respPlan) changes.push(updated.respPlan ? "업무 대응안에 포함" : "업무 대응안에서 뺌");
       if (prev.notes !== updated.notes) changes.push("메모 수정");
@@ -2986,6 +3002,38 @@ function App({ onSwitchWs }) {
     });
   };
 
+  /* 📅 히스토리에서 오늘로(2026-12-08 · 소유자 「그냥 히스토리에서 오늘 날짜로 할 수 있게 하면 어때? 오늘 탭이 너무 복잡해지는게 싫음」).
+     「📆 하루 지나 날짜 비움」 줄의 할 일이 아직 열려 있고 날짜가 비어 있을 때만 단추가 선다. 날짜를 넣으면 같은 할 일의 다른 줄에서도 단추가 사라진다.
+     찾기 = taskId · subId(2026-12-08 부터 남김), 그 전 줄은 제목 + 과제 이름으로 찾는다. */
+  const findCleared = (item) => {
+    if (!item || item.type !== "edited" || !(item.detail || "").startsWith("📆 하루 지나 날짜 비움")) return null;
+    const pn = (pid) => (projects.find(x => x.id === pid) || {}).name || "";
+    const isSub = (item.detail || "").includes("· 하위");
+    const open = (x) => x && x.status !== "done" && !x.planDate;
+    if (item.taskId) {
+      const t = tasks.find(x => x.id === item.taskId); if (!t) return null;
+      if (!item.subId) return open(t) ? { t } : null;
+      const s = (t.subtasks || []).find(x => x.id === item.subId);
+      return open(s) ? { t, s } : null;
+    }
+    for (const t of tasks) {
+      if (pn(t.project) !== item.projectName) continue;
+      if (!isSub && t.text === item.text && open(t)) return { t };
+      if (isSub) { const s = (t.subtasks || []).find(x => x.text === item.text && open(x)); if (s) return { t, s }; }
+    }
+    return null;
+  };
+  const replanFromHist = (item) => {
+    const hit = findCleared(item); if (!hit) return;
+    const { t, s } = hit;
+    setTasks(p => p.map(x => x.id !== t.id ? x : (s ? { ...x, subtasks: (x.subtasks || []).map(y => y.id === s.id ? { ...y, planDate: TODAY } : y) } : { ...x, planDate: TODAY })));
+    addHistItem({ type: "edited", text: (s || t).text, projectName: item.projectName || "", detail: "📅 히스토리에서 오늘로" + (s ? " · 하위" : ""), time: nowTime() });
+    showT(`"${tName((s || t).text)}" 오늘 할 일로`, () => {
+      setTasks(p => p.map(x => x.id !== t.id ? x : (s ? { ...x, subtasks: (x.subtasks || []).map(y => y.id === s.id ? { ...y, planDate: "" } : y) } : { ...x, planDate: "" })));
+      removeHistItem(it => it.type === "edited" && (it.detail || "").startsWith("📅 히스토리에서 오늘로") && it.text === (s || t).text);
+      hideT();
+    });
+  };
   const restoreHist = (date, idx) => {
     /* ★반복 회차 줄(＋·요일 체크로 남은 루틴 1회)의 ↩ 는 − 와 같이 취소 표시만 한다(2026-10-07).
        예전에는 「완료」 상태 그대로 할 일 목록에 들어가 화면에는 안 보이면서 앱 숫자에는 남고, 히스토리만 읽는 주간 집계에서는 빠졌다. */
@@ -3126,7 +3174,7 @@ function App({ onSwitchWs }) {
         {/* B: 개인 루틴=매일 daily 반복 할일(TodayView). 옛 RoutineSection·setRoutineHist·sdToday 데드코드 제거(2026-06-23 ④-b). */}
         {tab === "today" && <><TodayView onDelSub={delSub} tasks={tasks} projects={projects} recurrings={recurrings} history={history} onDone={doneTask} onDel={delTask} onFocus={toggleFocus} onAdd={addTask} onEdit={handleEdit} onUpdate={updateTask} onPlanToday={planToday} onClearToday={clearToday} onReorder={reorderTask} onAddSession={addRoutineSession} onRemoveSession={removeRoutineSession} />{/* 「반복 설정」은 걷었다(2026-10-31) — 반복은 영역·과제 탭 카드에서 만들고 고친다(AreaView ★주석) */}</>}
         {tab === "areas" && <AreaView onDelSub={delSub} tasks={tasks} projects={projects} recurrings={recurrings} history={history} onDone={doneTask} onDel={delTask} onFocus={toggleFocus} onAdd={addTask} onEdit={handleEdit} onUpdate={updateTask} isWork={isWork} setRecurrings={setRecurrings} onUpdateRecurring={updateRecurring} onAddSession={addRoutineSession} onRemoveSession={removeRoutineSession} onAddMemo={addAreaRecap} onEditMemo={editHistMemo} onDeleteMemo={deleteHistMemo} onSetFocus={setFocusArea} />}
-        {tab === "history" && <HistoryView history={history} onRestore={restoreHist} onUncancel={uncancelHist} onEditMemo={editHistMemo} onDeleteMemo={deleteHistMemo} onSetFocus={setFocusArea} />}
+        {tab === "history" && <HistoryView history={history} canReplan={(it) => !!findCleared(it)} onReplan={replanFromHist} onRestore={restoreHist} onUncancel={uncancelHist} onEditMemo={editHistMemo} onDeleteMemo={deleteHistMemo} onSetFocus={setFocusArea} />}
       </div>
       {editTarget && <EditModal task={editTarget.task} projects={projects} onSave={handleEditSave} onClose={() => setEditTarget(null)} isSubtask={!!editTarget.parentId} isWork={isWork} />}
       {clearTarget && <ClearTodayModal task={clearTarget} onApply={(nd) => applyClearToday(clearTarget.id, nd)} onCancel={() => setClearTarget(null)} />}
